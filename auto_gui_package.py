@@ -27,7 +27,7 @@ class AutoBotGUI:
     def __init__(self, root):
         self.root = root
         self.root.title("全自动体力获取助手 v1.0")
-        self.root.geometry("900x750")
+        self.root.geometry("900x800")
 
         # === 主题配色 ===
         self.themes = {
@@ -51,8 +51,10 @@ class AutoBotGUI:
 
         self.current_theme = "light"
         self.colors = self.themes["light"]
-        self.is_running = False
-        self.thread = None
+        self.is_running_like = False
+        self.is_running_comment = False
+        self.thread_like = None
+        self.thread_comment = None
         self.cookie_placeholder = "请在此处粘贴 Cookie (rec_token=...)"
         self.img_ref = None
 
@@ -109,19 +111,19 @@ class AutoBotGUI:
         time_grid = ttk.Frame(self.param_frame)
         time_grid.pack(fill="x", padx=5, pady=5)
         ttk.Label(time_grid, text="随机间隔(秒):").pack(side="left")
-        self.var_min_time = tk.IntVar(value=5)
-        self.var_max_time = tk.IntVar(value=10)
+        self.var_min_time = tk.IntVar(value=1)
+        self.var_max_time = tk.IntVar(value=2)
         self.spin_min = tk.Spinbox(time_grid, from_=1, to=60, textvariable=self.var_min_time, width=5)
         self.spin_min.pack(side="left", padx=5)
         ttk.Label(time_grid, text="~").pack(side="left")
         self.spin_max = tk.Spinbox(time_grid, from_=1, to=60, textvariable=self.var_max_time, width=5)
         self.spin_max.pack(side="left", padx=5)
 
-        # 🟢 2. 新增：跳过置顶设置
+        # 2. 跳过置顶设置
         skip_grid = ttk.Frame(self.param_frame)
         skip_grid.pack(fill="x", padx=5, pady=5)
         ttk.Label(skip_grid, text="跳过前N个贴:").pack(side="left")
-        self.var_skip_count = tk.IntVar(value=10)  # 默认跳过10个
+        self.var_skip_count = tk.IntVar(value=10)
         self.entry_skip = tk.Entry(skip_grid, textvariable=self.var_skip_count, width=10)
         self.entry_skip.pack(side="left", padx=5)
         ttk.Label(skip_grid, text="(置顶/公告)", font=("微软雅黑", 8), foreground="gray").pack(side="left")
@@ -153,11 +155,13 @@ class AutoBotGUI:
         self.ctrl_frame = ttk.LabelFrame(left_panel, text=" 任务控制 ")
         self.ctrl_frame.pack(fill="x", pady=10)
         self.var_mode = tk.StringVar(value="like")
-        ttk.Radiobutton(self.ctrl_frame, text="执行【自动点赞】", variable=self.var_mode, value="like").pack(anchor="w",
-                                                                                                           padx=10,
-                                                                                                           pady=2)
-        ttk.Radiobutton(self.ctrl_frame, text="执行【自动评论】", variable=self.var_mode, value="comment").pack(
-            anchor="w", padx=10, pady=2)
+        ttk.Radiobutton(self.ctrl_frame, text="执行【自动点赞】", variable=self.var_mode, value="like",
+                        command=self.on_mode_change).pack(anchor="w", padx=10, pady=2)
+        ttk.Radiobutton(self.ctrl_frame, text="执行【自动评论】", variable=self.var_mode, value="comment",
+                        command=self.on_mode_change).pack(anchor="w", padx=10, pady=2)
+        ttk.Radiobutton(self.ctrl_frame, text="一键执行【点赞+评论】", variable=self.var_mode, value="both",
+                        command=self.on_mode_change).pack(anchor="w", padx=10, pady=2)
+
         self.btn_start = tk.Button(self.ctrl_frame, text="开始运行", command=self.start_thread,
                                    font=("微软雅黑", 12, "bold"), relief="flat")
         self.btn_start.pack(fill="x", padx=10, pady=10)
@@ -165,10 +169,47 @@ class AutoBotGUI:
                                   relief="flat", state="disabled")
         self.btn_stop.pack(fill="x", padx=10, pady=(0, 10))
 
-        # [Log]
-        ttk.Label(right_panel, text=" 执行日志", font=("微软雅黑", 10, "bold")).pack(anchor="w", pady=(5, 0))
-        self.log_area = scrolledtext.ScrolledText(right_panel, font=("Consolas", 10))
-        self.log_area.pack(fill="both", expand=True, pady=5)
+        # [Log Container]
+        self.log_container = ttk.Frame(right_panel)
+        self.log_container.pack(fill="both", expand=True)
+
+        # 1. 单视图日志框架
+        self.single_log_frame = ttk.Frame(self.log_container)
+        self.lbl_single_log = ttk.Label(self.single_log_frame, text=" 执行日志", font=("微软雅黑", 10, "bold"))
+        self.lbl_single_log.pack(anchor="w", pady=(5, 0))
+        self.log_area_single = scrolledtext.ScrolledText(self.single_log_frame, font=("Consolas", 10))
+        self.log_area_single.pack(fill="both", expand=True, pady=5)
+
+        # 2. 左右双分屏日志框架（在原右侧区域内部 50/50 严格均分）
+        self.split_log_frame = ttk.Frame(self.log_container)
+        self.split_log_frame.columnconfigure(0, weight=1, uniform="log_split")
+        self.split_log_frame.columnconfigure(1, weight=1, uniform="log_split")
+        self.split_log_frame.rowconfigure(0, weight=1)
+
+        self.like_subframe = ttk.Frame(self.split_log_frame)
+        self.like_subframe.grid(row=0, column=0, sticky="nsew", padx=(0, 2))
+        self.lbl_like_log = ttk.Label(self.like_subframe, text=" 点赞日志", font=("微软雅黑", 10, "bold"))
+        self.lbl_like_log.pack(anchor="w", pady=(5, 0))
+        self.log_area_like = scrolledtext.ScrolledText(self.like_subframe, font=("Consolas", 8), width=1)
+        self.log_area_like.pack(fill="both", expand=True, pady=5)
+
+        self.comment_subframe = ttk.Frame(self.split_log_frame)
+        self.comment_subframe.grid(row=0, column=1, sticky="nsew", padx=(2, 0))
+        self.lbl_comment_log = ttk.Label(self.comment_subframe, text=" 评论日志", font=("微软雅黑", 10, "bold"))
+        self.lbl_comment_log.pack(anchor="w", pady=(5, 0))
+        self.log_area_comment = scrolledtext.ScrolledText(self.comment_subframe, font=("Consolas", 8), width=1)
+        self.log_area_comment.pack(fill="both", expand=True, pady=5)
+
+        self.on_mode_change()
+
+    def on_mode_change(self):
+        mode = self.var_mode.get()
+        if mode == "both":
+            self.single_log_frame.pack_forget()
+            self.split_log_frame.pack(fill="both", expand=True)
+        else:
+            self.split_log_frame.pack_forget()
+            self.single_log_frame.pack(fill="both", expand=True)
 
     def show_cookie_help(self):
         c = self.colors
@@ -216,11 +257,13 @@ class AutoBotGUI:
         self.btn_start.config(bg=c["btn_bg"], fg=c["btn_fg"], activebackground="#45a049")
         self.btn_stop.config(bg="#f44336", fg="white", activebackground="#d32f2f")
         self.btn_help.config(bg=c["input_bg"], fg=c["highlight"], activebackground=c["bg_color"])
-        self.log_area.config(bg=c["log_bg"], fg=c["log_fg"], insertbackground=c["insert_bg"])
 
-        for tag, color in [("INFO", c["log_fg"]), ("SUCCESS", c["log_success"]), ("WARN", c["log_warn"]),
-                           ("ERROR", c["log_error"]), ("TIME", c["log_time"])]:
-            self.log_area.tag_config(tag, foreground=color)
+        log_areas = [self.log_area_single, self.log_area_like, self.log_area_comment]
+        for area in log_areas:
+            area.config(bg=c["log_bg"], fg=c["log_fg"], insertbackground=c["insert_bg"])
+            for tag, color in [("INFO", c["log_fg"]), ("SUCCESS", c["log_success"]), ("WARN", c["log_warn"]),
+                               ("ERROR", c["log_error"]), ("TIME", c["log_time"])]:
+                area.tag_config(tag, foreground=color)
 
         current = self.txt_cookie.get("1.0", "end-1c").strip()
         self.txt_cookie.config(
@@ -237,13 +280,27 @@ class AutoBotGUI:
             self.txt_cookie.insert("1.0", self.cookie_placeholder)
             self.txt_cookie.config(fg=self.colors["placeholder"])
 
-    def log(self, msg, level="INFO"):
-        self.log_area.insert(tk.END, f"[{time.strftime('%H:%M:%S')}] ", "TIME")
-        self.log_area.insert(tk.END, f"{msg}\n", level)
-        self.log_area.see(tk.END)
+    def log(self, msg, level="INFO", target="single"):
+        targets = []
+        if target == "single":
+            targets = [self.log_area_single]
+        elif target == "like":
+            targets = [self.log_area_like]
+        elif target == "comment":
+            targets = [self.log_area_comment]
+        elif target == "all":
+            if self.var_mode.get() == "both":
+                targets = [self.log_area_like, self.log_area_comment]
+            else:
+                targets = [self.log_area_single]
+
+        for area in targets:
+            area.insert(tk.END, f"[{time.strftime('%H:%M:%S')}] ", "TIME")
+            area.insert(tk.END, f"{msg}\n", level)
+            area.see(tk.END)
 
     def start_thread(self):
-        if self.is_running: return
+        if self.is_running_like or self.is_running_comment: return
         raw = self.txt_cookie.get("1.0", "end-1c").strip()
         if not raw or raw == self.cookie_placeholder:
             messagebox.showwarning("提示", "Cookies 不能为空！")
@@ -255,50 +312,74 @@ class AutoBotGUI:
             "min_time": self.var_min_time.get(), "max_time": self.var_max_time.get(),
             "target_likes": self.var_target_likes.get(), "target_comments": self.var_target_comments.get(),
             "comment_text": user_cmt, "mode": self.var_mode.get(),
-            # 🟢 记录跳过数量
             "skip_count": self.var_skip_count.get()
         }
-        self.is_running = True
+
+        mode = self.config["mode"]
         self.btn_start.config(state="disabled", text="运行中...")
         self.btn_stop.config(state="normal")
-        self.log("🚀 任务已启动...", "SUCCESS")
-        self.thread = threading.Thread(target=self.run_task)
-        self.thread.daemon = True
-        self.thread.start()
+
+        if mode == "like":
+            self.is_running_like = True
+            self.log("🚀 点赞任务已启动...", "SUCCESS", target="single")
+            self.thread_like = threading.Thread(target=self.run_like_task)
+            self.thread_like.daemon = True
+            self.thread_like.start()
+        elif mode == "comment":
+            self.is_running_comment = True
+            self.log("🚀 评论任务已启动...", "SUCCESS", target="single")
+            self.thread_comment = threading.Thread(target=self.run_comment_task)
+            self.thread_comment.daemon = True
+            self.thread_comment.start()
+        elif mode == "both":
+            self.is_running_like = True
+            self.is_running_comment = True
+            self.log("🚀 点赞任务已启动...", "SUCCESS", target="like")
+            self.log("🚀 评论任务已启动...", "SUCCESS", target="comment")
+
+            self.thread_like = threading.Thread(target=self.run_like_task)
+            self.thread_like.daemon = True
+            self.thread_like.start()
+
+            self.thread_comment = threading.Thread(target=self.run_comment_task)
+            self.thread_comment.daemon = True
+            self.thread_comment.start()
 
     def stop_task(self):
-        if self.is_running:
-            self.is_running = False
-            self.log("🛑 用户停止...", "WARN")
+        if self.is_running_like or self.is_running_comment:
+            self.is_running_like = False
+            self.is_running_comment = False
+            self.log("🛑 用户停止任务...", "WARN", target="all")
             self.btn_start.config(state="normal", text="开始运行")
             self.btn_stop.config(state="disabled")
 
-    def run_task(self):
+    def check_tasks_finished(self):
+        if not self.is_running_like and not self.is_running_comment:
+            self.btn_start.config(state="normal", text="开始运行")
+            self.btn_stop.config(state="disabled")
+
+    def run_like_task(self):
         LIST_URL = "https://m.vrenke.com/v1/sub/dynamic/infoflow/latest"
         LIKE_URL = "https://m.vrenke.com/v1/sub/mobileDynamic/savePraise"
-        COMMENT_URL = "https://m.vrenke.com/v1/sub/interact/comment"
         HEADERS = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.6668.101 Safari/537.36 Language/zh ColorScheme/Light wxwork/5.0.3 (MicroMessenger/6.2) WindowsWechat MailPlugin_Electron WeMail embeddisk wwmver/3.26.503.665 noMediaCs/false",
             "Content-Type": "application/json;charset=UTF-8", "Cookie": self.cookie_val,
             "Origin": "https://m.vrenke.com", "Referer": "https://m.vrenke.com/pc/index.html"
         }
 
-        mode = self.config["mode"]
-        target = self.config["target_likes"] if mode == "like" else self.config["target_comments"]
-
-        # 🟢 获取需要跳过的总数
+        log_target = "like" if self.config["mode"] == "both" else "single"
+        target = self.config["target_likes"]
         total_skip_needed = self.config["skip_count"]
-        # 🟢 已经跳过的数量
         skipped_so_far = 0
 
         if total_skip_needed > 0:
-            self.log(f"⚠️ 已配置跳过前 {total_skip_needed} 个置顶/公告帖子...", "WARN")
+            self.log(f"⚠️ 已配置跳过前 {total_skip_needed} 个置顶/公告帖子...", "WARN", target=log_target)
 
         count = 0
         page = 1
 
-        while count < target and self.is_running:
-            self.log(f"📡 拉取第 {page} 页...", "INFO")
+        while count < target and self.is_running_like:
+            self.log(f"📡 拉取第 {page} 页...", "INFO", target=log_target)
             try:
                 r = requests.post(LIST_URL, headers=HEADERS, json={"pageNum": page, "pageSize": 10}, verify=False,
                                   timeout=10)
@@ -309,76 +390,135 @@ class AutoBotGUI:
                                                                                                                  [])
 
                 if not items:
-                    self.log(f"⚠️ 第 {page} 页无数据，翻页...", "WARN")
-                    page += 1;
+                    self.log(f"⚠️ 第 {page} 页无数据，翻页...", "WARN", target=log_target)
+                    page += 1
                     time.sleep(2)
                     if page > 30: break
                     continue
 
-                self.log(f"📄 获取 {len(items)} 条数据...", "INFO")
+                self.log(f"📄 获取 {len(items)} 条数据...", "INFO", target=log_target)
 
                 for item in items:
-                    if count >= target or not self.is_running: break
+                    if count >= target or not self.is_running_like: break
 
-                    # 🟢 核心跳过逻辑
                     if skipped_so_far < total_skip_needed:
                         skipped_so_far += 1
-                        # 仅在刚开始跳过时打印一下日志，避免刷屏
-                        # self.log(f"   ↪️ 跳过置顶贴 [{skipped_so_far}/{total_skip_needed}]", "INFO")
                         continue
 
                     did = item.get("dynamicId")
-
-                    if mode == "like":
-                        inter = item.get("interact", {})
-                        if (inter.get("isPraise") == "N" or inter.get("praised") is False) and did:
-                            try:
-                                r2 = requests.post(LIKE_URL, headers=HEADERS, params={"id": did}, verify=False,
-                                                   timeout=10)
-                                if r2.status_code == 200:
-                                    res = r2.json()
-                                    if not res.get("result", {}).get("errorMessages"):
-                                        count += 1
-                                        self.log(f"[{count}/{target}] ✅ 帖子ID {did} 点赞成功", "SUCCESS")
-                                    else:
-                                        self.log(f"⚠️ 帖子ID {did} 已赞过", "INFO")
-                            except Exception as e:
-                                self.log(f"💥 异常: {e}", "ERROR")
-                            sleep_t = random.uniform(self.config["min_time"], self.config["max_time"])
-                            self.log(f"⏳ 随机休息 {sleep_t:.1f} 秒...", "INFO")
-                            time.sleep(sleep_t)
-
-                    elif mode == "comment":
-                        if did:
-                            try:
-                                c_load = {
-                                    "dynamicId": did, "commentType": "dynamic", "parentId": None, "id": did,
-                                    "dynamicType": "ShareHtml", "bizId": None, "type": "comment",
-                                    "content": f"<div>{self.config['comment_text']}</div>", "isAnonymity": "N"
-                                }
-                                r3 = requests.post(COMMENT_URL, headers=HEADERS, json=c_load, verify=False, timeout=10)
-                                if r3.status_code == 200 and (
-                                        r3.json().get("succ") is True or r3.json().get("code") == "0000"):
+                    inter = item.get("interact", {})
+                    if (inter.get("isPraise") == "N" or inter.get("praised") is False) and did:
+                        try:
+                            r2 = requests.post(LIKE_URL, headers=HEADERS, params={"id": did}, verify=False,
+                                               timeout=10)
+                            if r2.status_code == 200:
+                                res = r2.json()
+                                if not res.get("result", {}).get("errorMessages"):
                                     count += 1
-                                    self.log(f"[{count}/{target}] 💬 帖子ID {did} 评论成功", "SUCCESS")
+                                    self.log(f"[{count}/{target}] ✅ 帖子ID {did} 点赞成功", "SUCCESS", target=log_target)
                                 else:
-                                    self.log(f"❌ 帖子ID {did} 失败", "ERROR")
-                            except Exception as e:
-                                self.log(f"💥 异常: {e}", "ERROR")
-                            sleep_t = random.uniform(self.config["min_time"], self.config["max_time"])
-                            self.log(f"⏳ 随机休息 {sleep_t:.1f} 秒...", "INFO")
-                            time.sleep(sleep_t)
+                                    self.log(f"⚠️ 帖子ID {did} 已赞过", "INFO", target=log_target)
+                        except Exception as e:
+                            self.log(f"💥 异常: {e}", "ERROR", target=log_target)
+
+                        sleep_t = random.uniform(self.config["min_time"], self.config["max_time"])
+                        self.log(f"⏳ 随机休息 {sleep_t:.1f} 秒...", "INFO", target=log_target)
+
+                        start_sleep = time.time()
+                        while time.time() - start_sleep < sleep_t and self.is_running_like:
+                            time.sleep(0.5)
 
                 page += 1
-                self.log("------------- 翻页 -------------", "INFO")
+                self.log("------------- 翻页 -------------", "INFO", target=log_target)
             except Exception as e:
-                self.log(f"❌ 严重错误: {e}", "ERROR")
+                self.log(f"❌ 严重错误: {e}", "ERROR", target=log_target)
                 time.sleep(5)
 
-        self.is_running = False
-        self.btn_start.config(state="normal", text="开始运行")
-        self.btn_stop.config(state="disabled")
-        self.log(f"🏁 任务结束，共成功 {count} 次", "SUCCESS")
+        self.is_running_like = False
+        self.log(f"🏁 点赞任务结束，共成功 {count} 次", "SUCCESS", target=log_target)
+        self.check_tasks_finished()
+
+    def run_comment_task(self):
+        LIST_URL = "https://m.vrenke.com/v1/sub/dynamic/infoflow/latest"
+        COMMENT_URL = "https://m.vrenke.com/v1/sub/interact/comment"
+        HEADERS = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.6668.101 Safari/537.36 Language/zh ColorScheme/Light wxwork/5.0.3 (MicroMessenger/6.2) WindowsWechat MailPlugin_Electron WeMail embeddisk wwmver/3.26.503.665 noMediaCs/false",
+            "Content-Type": "application/json;charset=UTF-8", "Cookie": self.cookie_val,
+            "Origin": "https://m.vrenke.com", "Referer": "https://m.vrenke.com/pc/index.html"
+        }
+
+        log_target = "comment" if self.config["mode"] == "both" else "single"
+        target = self.config["target_comments"]
+        total_skip_needed = self.config["skip_count"]
+        skipped_so_far = 0
+
+        if total_skip_needed > 0:
+            self.log(f"⚠️ 已配置跳过前 {total_skip_needed} 个置顶/公告帖子...", "WARN", target=log_target)
+
+        count = 0
+        page = 1
+
+        while count < target and self.is_running_comment:
+            self.log(f"📡 拉取第 {page} 页...", "INFO", target=log_target)
+            try:
+                r = requests.post(LIST_URL, headers=HEADERS, json={"pageNum": page, "pageSize": 10}, verify=False,
+                                  timeout=10)
+                items = []
+                if r.status_code == 200:
+                    d = r.json()
+                    items = d.get("data", {}).get("list", []) or d.get("result", {}).get("returnObject", {}).get("list",
+                                                                                                                 [])
+
+                if not items:
+                    self.log(f"⚠️ 第 {page} 页无数据，翻页...", "WARN", target=log_target)
+                    page += 1
+                    time.sleep(2)
+                    if page > 30: break
+                    continue
+
+                self.log(f"📄 获取 {len(items)} 条数据...", "INFO", target=log_target)
+
+                for item in items:
+                    if count >= target or not self.is_running_comment: break
+
+                    if skipped_so_far < total_skip_needed:
+                        skipped_so_far += 1
+                        continue
+
+                    did = item.get("dynamicId")
+                    if did:
+                        try:
+                            c_load = {
+                                "dynamicId": did, "commentType": "dynamic", "parentId": None, "id": did,
+                                "dynamicType": "ShareHtml", "bizId": None, "type": "comment",
+                                "content": f"<div>{self.config['comment_text']}</div>", "isAnonymity": "N"
+                            }
+                            r3 = requests.post(COMMENT_URL, headers=HEADERS, json=c_load, verify=False, timeout=10)
+                            if r3.status_code == 200 and (
+                                    r3.json().get("succ") is True or r3.json().get("code") == "0000"):
+                                count += 1
+                                self.log(f"[{count}/{target}] 💬 帖子ID {did} 评论成功", "SUCCESS", target=log_target)
+                            else:
+                                self.log(f"❌ 帖子ID {did} 失败", "ERROR", target=log_target)
+                        except Exception as e:
+                            self.log(f"💥 异常: {e}", "ERROR", target=log_target)
+
+                        sleep_t = random.uniform(self.config["min_time"], self.config["max_time"])
+                        self.log(f"⏳ 随机休息 {sleep_t:.1f} 秒...", "INFO", target=log_target)
+
+                        start_sleep = time.time()
+                        while time.time() - start_sleep < sleep_t and self.is_running_comment:
+                            time.sleep(0.5)
+
+                page += 1
+                self.log("------------- 翻页 -------------", "INFO", target=log_target)
+            except Exception as e:
+                self.log(f"❌ 严重错误: {e}", "ERROR", target=log_target)
+                time.sleep(5)
+
+        self.is_running_comment = False
+        self.log(f"🏁 评论任务结束，共成功 {count} 次", "SUCCESS", target=log_target)
+        self.check_tasks_finished()
 
 
 # ================= 🟢 免责声明入口 =================
